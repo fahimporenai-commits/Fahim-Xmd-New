@@ -30,10 +30,11 @@ export default async function initializeTelegramBot(manager) {
     return null;
   }
 
-  // Railway-এ webhook নয়, long-polling ব্যবহার করছি।
-  // তাই RAILWAY_STATIC_URL বা WEBHOOK_BASE_URL দরকার হবে না।
+  // Railway deployment uses long polling only. Never enable webhook mode.
   const USE_WEBHOOK = false;
-  const tbot = new TelegramBot(BOT_TOKEN, { polling: false });
+  const tbot = new TelegramBot(BOT_TOKEN, {
+    polling: { interval: 1000, timeout: 30 },
+  });
 
   tbot.on("polling_error", (e) =>
     console.error("❗ [bot.js] Polling error:", e?.message || e),
@@ -316,9 +317,10 @@ export default async function initializeTelegramBot(manager) {
       ],
     ],
   });
-  // Standard Telegram HTML cards. Rich/table messages are intentionally not
-  // used because this deployment rejects them and can hide pairing codes.
-  const renderCard = (spec) =>
+  // Standard Telegram HTML cards; rich/table messages are intentionally off.
+  const fx = (t = "") => String(t);
+  const styleMarkup = (rm) => rm;
+  const renderLegacy = (spec) =>
     [
       `<b>${spec.title}</b>`,
       ...(spec.rows?.length ? [card("", spec.rows)] : []),
@@ -343,23 +345,18 @@ export default async function initializeTelegramBot(manager) {
       .filter(Boolean)
       .join("\n\n");
 
-  // Compatibility aliases for older caption/button paths.
-  const fx = (value = "") => String(value);
-  const styleMarkup = (markup) => markup;
-  const renderLegacy = renderCard;
-
   async function sendCard(chatId, spec, { reply_to_message_id, reply_markup, ...rest } = {}) {
-    return safeReply(chatId, renderCard(spec), {
+    return safeReply(chatId, renderLegacy(spec), {
       reply_to_message_id,
-      reply_markup,
+      reply_markup: styleMarkup(reply_markup),
       disable_web_page_preview: true,
       ...rest,
     });
   }
 
   async function editCard(chatId, msgId, spec, { reply_markup, ...rest } = {}) {
-    return safeEdit(chatId, msgId, renderCard(spec), {
-      reply_markup,
+    return safeEdit(chatId, msgId, renderLegacy(spec), {
+      reply_markup: styleMarkup(reply_markup),
       disable_web_page_preview: true,
       ...rest,
     });
@@ -1499,31 +1496,13 @@ export default async function initializeTelegramBot(manager) {
     }
   });
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  //  WEBHOOK / POLLING
-  // ═══════════════════════════════════════════════════════════════════════════
-
-  // Telegram-এ পুরোনো webhook থাকলে polling কাজ করবে না, তাই আগে remove করি।
-  try {
-    await tbot.deleteWebHook({ drop_pending_updates: false });
-    console.log("[bot.js] ✅ Old Telegram webhook removed");
-  } catch (e) {
-    console.warn("[bot.js] Webhook cleanup warning:", e?.message || e);
-  }
-
-  try {
-    await tbot.startPolling({ interval: 3000, timeout: 30, autoStart: true });
-    console.log("[bot.js] ✅ Telegram polling started");
-  } catch (e) {
-    console.error("[bot.js] Polling start failed:", e?.message || e);
-  }
+  console.log("[bot.js] ℹ️  Polling mode enabled; webhook disabled.");
 
   // Graceful shutdown hook for app.js
   tbot.cleanup = async () => {
     try {
       clearInterval(cooldownSweepTimer);
-      if (USE_WEBHOOK) await tbot.deleteWebHook().catch(() => {});
-      else await tbot.stopPolling().catch(() => {});
+      await tbot.stopPolling().catch(() => {});
       console.log("[bot.js] 🛑 Telegram bot stopped.");
     } catch {}
   };
