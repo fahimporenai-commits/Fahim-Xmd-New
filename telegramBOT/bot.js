@@ -302,7 +302,7 @@ export default async function initializeTelegramBot(manager) {
     inline_keyboard: [
       [
         { text: "Official group", url: GROUP_INVITE_LINK },
-        { text: "WhatsApp channel", url: WA_CHANNEL_LINK, style: "primary" },
+        { text: "WhatsApp channel", url: WA_CHANNEL_LINK },
       ],
     ],
   });
@@ -349,13 +349,15 @@ export default async function initializeTelegramBot(manager) {
   const fx = (t = "") =>
     /[<&]/.test(String(t)) ? String(t) : String(t).split(/(\s+)/).map(styleWord).join("");
 
-  // Button labels get the same font (copy-code buttons are left alone so the code stays copyable)
+  // Keep buttons limited to fields accepted by the standard Telegram Bot API.
+  // Rich-message-only fields such as style/copy_text cause Telegram to reject
+  // the whole inline keyboard with "Text buttons are not allowed".
   const styleMarkup = (rm) =>
     rm?.inline_keyboard
       ? {
           ...rm,
           inline_keyboard: rm.inline_keyboard.map((row) =>
-            row.map((b) => (b.copy_text ? b : { ...b, text: fx(b.text) })),
+            row.map(({ style, copy_text, ...b }) => ({ ...b, text: fx(b.text) })),
           ),
         }
       : rm;
@@ -482,8 +484,8 @@ export default async function initializeTelegramBot(manager) {
 
     const reply_markup = {
       inline_keyboard: [
-        [{ text: code, copy_text: { text: code }, style: "success" }], // tap to copy (green)
-        [{ text: "WA Channel", url: WA_CHANNEL_LINK, style: "primary" }],
+        [{ text: code, callback_data: "noop" }],
+        [{ text: "WA Channel", url: WA_CHANNEL_LINK }],
       ],
     };
     return { spec, reply_markup };
@@ -633,7 +635,7 @@ export default async function initializeTelegramBot(manager) {
         {
           reply_markup: {
             inline_keyboard: [
-              [{ text: `/pair +${digits}`, copy_text: { text: `/pair +${digits}` }, style: "danger" }],
+              [{ text: `/pair +${digits}`, callback_data: "noop" }],
             ],
           },
         },
@@ -687,15 +689,15 @@ export default async function initializeTelegramBot(manager) {
       .then(async ({ success }) => {
         if (success) {
           await editCard(chatId, msgId, connectedSpec, {
-            reply_markup: { inline_keyboard: [[{ text: "WA Channel", url: WA_CHANNEL_LINK, style: "primary" }]] },
+            reply_markup: { inline_keyboard: [[{ text: "WA Channel", url: WA_CHANNEL_LINK }]] },
           });
           console.log(`[bot.js] ❤️‍🩹 Pair watcher: ${sid} connected`);
         } else {
           await editCard(chatId, msgId, failedSpec, {
             reply_markup: {
               inline_keyboard: [
-                [{ text: `/pair ${displayNum}`, copy_text: { text: `/pair ${displayNum}` }, style: "danger" }],
-                [{ text: "WA Channel", url: WA_CHANNEL_LINK, style: "primary" }],
+                [{ text: `/pair ${displayNum}`, callback_data: "noop" }],
+                [{ text: "WA Channel", url: WA_CHANNEL_LINK }],
               ],
             },
           });
