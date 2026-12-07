@@ -413,7 +413,9 @@ export default async function initializeTelegramBot(manager) {
       .join("\n\n");
 
   async function sendCard(chatId, spec, { reply_to_message_id, reply_markup, ...rest } = {}) {
-    if (richSupported) {
+    // The rich-message endpoint rejects inline keyboards in this deployment.
+    // Use the standard Bot API for keyboard cards so /pair always delivers the code.
+    if (richSupported && !reply_markup) {
       try {
         return await callApi("sendRichMessage", {
           chat_id: chatId,
@@ -437,7 +439,7 @@ export default async function initializeTelegramBot(manager) {
   }
 
   async function editCard(chatId, msgId, spec, { reply_markup, ...rest } = {}) {
-    if (richSupported) {
+    if (richSupported && !reply_markup) {
       try {
         return await callApi("editMessageText", {
           chat_id: chatId,
