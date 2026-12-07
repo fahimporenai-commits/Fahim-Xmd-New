@@ -194,6 +194,16 @@ export default async function initializeTelegramBot(manager) {
       });
     } catch (error) {
       console.error("[bot.js] sendMessage failed:", error?.message);
+      if (opts.reply_markup) {
+        try {
+          return await tbot.sendMessage(chatId, text, {
+            parse_mode: "HTML",
+            ...Object.fromEntries(Object.entries(opts).filter(([key]) => key !== "reply_markup")),
+          });
+        } catch (fallbackError) {
+          console.error("[bot.js] plain sendMessage fallback failed:", fallbackError?.message);
+        }
+      }
       return null;
     }
   }
@@ -306,153 +316,50 @@ export default async function initializeTelegramBot(manager) {
       ],
     ],
   });
-  // ═══════════════════════════════════════════════════════════════════════════
-  //  RICH MESSAGES (Telegram Bot API 10.1+)  — real tables, headings, lists
-  //  Falls back to the old HTML card automatically if Rich Messages fail.
-  // ═══════════════════════════════════════════════════════════════════════════
-
-  async function callApi(method, body) {
-    const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!json.ok) throw new Error(json.description || `${method} failed (${res.status})`);
-    return json.result;
-  }
-
-  let richSupported = true;
-
-  // Style: first letter bold (𝐅), rest small caps (ᴀʜɪᴍ)  →  "𝐅ᴀʜɪᴍ"
-  // Text containing HTML tags is left untouched so <code>/<a> never break.
-  const SMALL_CAPS = {
-    a: "ᴀ", b: "ʙ", c: "ᴄ", d: "ᴅ", e: "ᴇ", f: "ꜰ", g: "ɢ", h: "ʜ", i: "ɪ",
-    j: "ᴊ", k: "ᴋ", l: "ʟ", m: "ᴍ", n: "ɴ", o: "ᴏ", p: "ᴘ", q: "ǫ", r: "ʀ",
-    s: "ꜱ", t: "ᴛ", u: "ᴜ", v: "ᴠ", w: "ᴡ", x: "x", y: "ʏ", z: "ᴢ",
-  };
-  const boldCap = (ch) => String.fromCodePoint(0x1d400 + ch.toUpperCase().charCodeAt(0) - 65);
-  const styleWord = (w) => {
-    const chars = [...w];
-    let first = true;
-    return chars
-      .map((ch) => {
-        if (!/[A-Za-z]/.test(ch)) return ch;
-        if (first) {
-          first = false;
-          return boldCap(ch);
-        }
-        return SMALL_CAPS[ch.toLowerCase()];
-      })
-      .join("");
-  };
-  const fx = (t = "") =>
-    /[<&]/.test(String(t)) ? String(t) : String(t).split(/(\s+)/).map(styleWord).join("");
-
-  // Keep buttons limited to fields accepted by the standard Telegram Bot API.
-  // Rich-message-only fields such as style/copy_text cause Telegram to reject
-  // the whole inline keyboard with "Text buttons are not allowed".
-  const styleMarkup = (rm) =>
-    rm?.inline_keyboard
-      ? {
-          ...rm,
-          inline_keyboard: rm.inline_keyboard.map((row) =>
-            row.map(({ style, copy_text, ...b }) => ({ ...b, text: fx(b.text) })),
-          ),
-        }
-      : rm;
-
-  // spec = { title, rows, section, blocks[], note }
-  //   block = { heading, text, rows: [[label, value]], items[], pre, note }
-  // All strings inside a spec must already be HTML-safe (use esc() on user data).
-  const specBlocks = ({ rows, section, blocks = [] }) => [
-    ...(rows?.length ? [{ rows }] : []),
-    ...(section ? [{ heading: section.title, items: section.items }] : []),
-    ...blocks,
-  ];
-
-  const renderRich = (spec) =>
+  // Standard Telegram HTML cards. Rich/table messages are intentionally not
+  // used because this deployment rejects them and can hide pairing codes.
+  const renderCard = (spec) =>
     [
-      `<h2>${fx(spec.title)}</h2>`,
-      ...specBlocks(spec).map((b) =>
+      `<b>${spec.title}</b>`,
+      ...(spec.rows?.length ? [card("", spec.rows)] : []),
+      ...(spec.section?.items?.length ? [
+        `<b>${spec.section.title}</b>`,
+        spec.section.items.map((i) => `• ${i}`).join("\n"),
+      ] : []),
+      ...(spec.blocks || []).map((b) =>
         [
-          b.heading ? `<h3>${fx(b.heading)}</h3>` : "",
-          b.text ? `<p>${fx(b.text)}</p>` : "",
-          b.rows?.length
-            ? `<table bordered>${b.rows
-                .map(([k, v]) => `<tr><td><b>${fx(k)}</b></td><td>${fx(v)}</td></tr>`)
-                .join("")}</table>`
-            : "",
-          b.items?.length ? `<ul>${b.items.map((i) => `<li>${fx(i)}</li>`).join("")}</ul>` : "",
+          b.heading ? `<b>${b.heading}</b>` : "",
+          b.text || "",
+          b.rows?.length ? card("", b.rows.map(([k, v]) => `<b>${k}:</b> ${v}`)) : "",
+          b.items?.length ? b.items.map((i) => `• ${i}`).join("\n") : "",
           b.pre ? `<pre>${b.pre}</pre>` : "",
-          b.note ? `<blockquote>${fx(b.note)}</blockquote>` : "",
-        ].join(""),
-      ),
-      spec.note ? `<blockquote>${fx(spec.note)}</blockquote>` : "",
-    ].join("");
-
-  // Old-style fallback (normal sendMessage HTML) — also used for media captions
-  const renderLegacy = (spec) =>
-    [
-      `<b>${fx(spec.title)}</b>`,
-      ...specBlocks(spec).map((b) =>
-        [
-          b.heading ? `<b>${fx(b.heading)}</b>` : "",
-          b.text ? fx(b.text) : "",
-          b.rows?.length ? card("", b.rows.map(([k, v]) => `<b>${fx(k)}:</b> ${fx(v)}`)) : "",
-          b.items?.length ? b.items.map((i) => `• ${fx(i)}`).join("\n") : "",
-          b.pre ? `<pre>${b.pre}</pre>` : "",
-          b.note ? `<blockquote>${fx(b.note)}</blockquote>` : "",
+          b.note ? `<blockquote>${b.note}</blockquote>` : "",
         ]
           .filter(Boolean)
           .join("\n"),
       ),
-      spec.note ? `<blockquote>${fx(spec.note)}</blockquote>` : "",
+      spec.note ? `<blockquote>${spec.note}</blockquote>` : "",
     ]
       .filter(Boolean)
       .join("\n\n");
 
+  // Compatibility aliases for older caption/button paths.
+  const fx = (value = "") => String(value);
+  const styleMarkup = (markup) => markup;
+  const renderLegacy = renderCard;
+
   async function sendCard(chatId, spec, { reply_to_message_id, reply_markup, ...rest } = {}) {
-    // The rich-message endpoint rejects inline keyboards in this deployment.
-    // Use the standard Bot API for keyboard cards so /pair always delivers the code.
-    if (richSupported && !reply_markup) {
-      try {
-        return await callApi("sendRichMessage", {
-          chat_id: chatId,
-          rich_message: { html: renderRich(spec) },
-          ...(reply_to_message_id ? { reply_parameters: { message_id: reply_to_message_id } } : {}),
-          ...(reply_markup ? { reply_markup: styleMarkup(reply_markup) } : {}),
-        });
-      } catch (e) {
-        console.warn("[bot.js] sendRichMessage failed, using HTML fallback:", e?.message);
-        if (/method.*not found|not implemented|unknown method/i.test(e?.message || "")) {
-          richSupported = false;
-        }
-      }
-    }
-    return safeReply(chatId, renderLegacy(spec), {
+    return safeReply(chatId, renderCard(spec), {
       reply_to_message_id,
-      reply_markup: styleMarkup(reply_markup),
+      reply_markup,
       disable_web_page_preview: true,
       ...rest,
     });
   }
 
   async function editCard(chatId, msgId, spec, { reply_markup, ...rest } = {}) {
-    if (richSupported && !reply_markup) {
-      try {
-        return await callApi("editMessageText", {
-          chat_id: chatId,
-          message_id: msgId,
-          rich_message: { html: renderRich(spec) },
-          ...(reply_markup ? { reply_markup: styleMarkup(reply_markup) } : {}),
-        });
-      } catch (e) {
-        console.warn("[bot.js] rich edit failed, using HTML fallback:", e?.message);
-      }
-    }
-    return safeEdit(chatId, msgId, renderLegacy(spec), {
-      reply_markup: styleMarkup(reply_markup),
+    return safeEdit(chatId, msgId, renderCard(spec), {
+      reply_markup,
       disable_web_page_preview: true,
       ...rest,
     });
